@@ -1,0 +1,5 @@
+.DS_Store
+Thumbs.db
+*.docx
+*.pdf
+node_modules/
