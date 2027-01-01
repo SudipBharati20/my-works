@@ -1,0 +1,10 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {normalize,pageUrl,permissionFor,compare,applyReading,LIMIT} from '../extension/core.js';
+test('normalizes whitespace and bounds text',()=>{assert.equal(normalize(' A\n  B '),'A B');assert.equal(normalize('x'.repeat(8000)).length,LIMIT)});
+test('rejects non-http URLs and credentials; strips fragments',()=>{assert.equal(pageUrl('javascript:alert(1)'),null);assert.equal(pageUrl('https://a:b@example.com'),null);assert.equal(pageUrl('https://example.com/a?q=1#side'),'https://example.com/a?q=1')});
+test('specific host permission',()=>assert.equal(permissionFor('https://example.com/path'),'https://example.com/*'));
+test('changes show removed/added segment',()=>assert.deepEqual(compare('Price: Rs 800 today','Price: Rs 600 today'),{changed:true,prefix:'Price: Rs ',removed:'8',added:'6',suffix:'00 today'}));
+test('unchanged preserves history',()=>{const w={text:'A',history:[],unread:false};const x=applyReading(w,' A ',5);assert.equal(x.status,'No change');assert.equal(x.history.length,0);assert.equal(x.lastChecked,5)});
+test('missing retains original baseline',()=>{const w={text:'Original',history:[]};const x=applyReading(w,'',5);assert.equal(x.text,'Original');assert.equal(x.history.length,0)});
+test('records change and unread, caps history',()=>{let w={text:'0',history:[],unread:false};for(let i=1;i<=12;i++)w=applyReading(w,String(i),i);assert.equal(w.text,'12');assert.equal(w.history.length,10);assert.equal(w.history[0].before,'11');assert.equal(w.unread,true)});
