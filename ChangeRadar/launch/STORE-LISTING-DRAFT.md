@@ -4,7 +4,7 @@ Category: Productivity (choose the current eligible category).
 Single purpose: Monitor user-chosen webpage text for changes.
 
 ## Long description
-Know what changed without comparing pages by hand. Pick a price, stock message, notice, or other text section and save a local baseline. Check the current tab manually or opt in to scheduled public HTML checks every 15 minutes while Chrome is running. View highlighted removed and added text, see a local history, and receive a desktop notification when a monitored section changes.
+Know what changed without comparing pages by hand. Pick a price, stock message, notice, or other text section and save a local baseline. Check the current tab manually or opt in to scheduled public HTML checks every 15 minutes while Chrome is running. Separate live and public HTML baselines prevent false reversals when switching between them. View highlighted removed and added text, see source-labelled local history, and receive a desktop notification when a monitored section changes.
 
 No account or API key. Watch data stays in local extension storage. Only grant scheduled access for a public website you choose, and pause or remove a watch at any time.
 
