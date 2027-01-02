@@ -24,10 +24,10 @@ export function compare(before, after) {
   while (end < a.length-start && end < b.length-start && a[a.length-1-end] === b[b.length-1-end]) end++;
   return {changed:true, prefix:a.slice(0,start), removed:a.slice(start,a.length-end), added:b.slice(start,b.length-end), suffix:end?a.slice(-end):''};
 }
-export function applyReading(watch, text, at = Date.now()) {
+export function applyReading(watch, text, at = Date.now(), source = "live") {
   const next = normalize(text);
   if (!next) return {...watch,lastChecked:at,status:'Section missing or empty; baseline preserved.'};
   if (next === watch.text) return {...watch,lastChecked:at,status:'No change'};
-  const history = [{at,before:watch.text,after:next},...(watch.history||[])].slice(0,10);
+  const history = [{at,before:watch.text,after:next,source},...(watch.history||[])].slice(0,10);
   return {...watch,text:next,lastChecked:at,status:'Changed',history,unread:true};
 }
