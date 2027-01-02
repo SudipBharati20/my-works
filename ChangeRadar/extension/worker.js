@@ -2,12 +2,21 @@ import {normalize, pageUrl, permissionFor, applyReading, MAX_WATCHES, MINUTES} f
 const KEY='watches', ALARM='changeradar-check';
 let queue=Promise.resolve();
 function serialize(fn) {const result=queue.then(fn,fn);queue=result.catch(()=>{});return result;}
-async function get(){return (await chrome.storage.local.get(KEY))[KEY]||[];}
+// v0.1 shared a baseline between live and public checks. Preserve its data,
+// but never treat that ambiguous snapshot as a verified baseline after upgrade.
+function migrate(w){
+  if(w.schemaVersion===2)return w;
+  return {...w,schemaVersion:2,liveNeedsBaseline:true,publicText:null,
+    publicVerified:false,publicSeed:w.text,publicGeneration:0,
+    publicLastChecked:null,publicStatus:w.auto?'Reverify public baseline after upgrade':'Scheduled checks off',
+    status:'Saved snapshot; next manual check establishes a fresh baseline'};
+}
+async function get(){return ((await chrome.storage.local.get(KEY))[KEY]||[]).map(migrate);}
 async function save(items){await chrome.storage.local.set({[KEY]:items});const n=items.filter(w=>w.unread).length;await chrome.action.setBadgeText({text:n?String(n):''});await chrome.action.setBadgeBackgroundColor({color:'#0e766e'});}
 async function syncAlarm(items){if(items.some(w=>w.auto)){if(!await chrome.alarms.get(ALARM))await chrome.alarms.create(ALARM,{periodInMinutes:MINUTES});}else await chrome.alarms.clear(ALARM);}
-async function init(){await chrome.storage.local.setAccessLevel({accessLevel:'TRUSTED_CONTEXTS'});await syncAlarm(await get());}
-chrome.runtime.onInstalled.addListener(()=>init().catch(console.error));
-chrome.runtime.onStartup.addListener(()=>init().catch(console.error));
+async function init(){await chrome.storage.local.setAccessLevel({accessLevel:'TRUSTED_CONTEXTS'});const items=await get();await save(items);await syncAlarm(items);}
+chrome.runtime.onInstalled.addListener(()=>serialize(init).catch(console.error));
+chrome.runtime.onStartup.addListener(()=>serialize(init).catch(console.error));
 let creating;
 async function ensureParser(){
   if(await chrome.offscreen.hasDocument())return;
@@ -26,34 +35,70 @@ async function readPublic(w){
   if(!out?.ok)throw Error(out?.error||'Unable to parse page');
   return out.text;
 }
-async function updateReading(id,text,error,publicCheck=false,startedAt=0){
+async function notifyChange(id){
+  // Notifications intentionally do not display selected webpage text.
+  await chrome.notifications.create('cr-'+id,{type:'basic',iconUrl:'icons/icon128.png',title:'ChangeRadar',message:'A watched section changed. Open ChangeRadar to compare.'}).catch(()=>{});
+}
+async function revokeUnused(items,url){
+  const origin=permissionFor(url);
+  if(!items.some(w=>w.auto&&permissionFor(w.url)===origin))
+    await chrome.permissions.remove({origins:[origin]}).catch(()=>{});
+}
+async function updateLive(id,text,error){
   const items=await get(),i=items.findIndex(w=>w.id===id);
-  if(i<0)return;
-  const old=items[i];
-  if(publicCheck && (old.lastChecked>startedAt || !old.auto))return old;
-  if(publicCheck && !old.publicVerified && !error){
-    if(normalize(text)!==old.text){
-      const blocked={...old,auto:false,publicVerified:false,lastChecked:Date.now(),status:'Public HTML differs from the captured section. Scheduled checks paused.'};
-      items[i]=blocked;await save(items);await syncAlarm(items);return blocked;
-    }
-    const verified={...old,publicVerified:true,lastChecked:Date.now(),status:'Public baseline verified'};
-    items[i]=verified;await save(items);return verified;
-  }
-  const next=error?{...old,lastChecked:Date.now(),status:error}:applyReading(old,text);
+  if(i<0)throw Error('Watch not found');
+  const old=items[i],at=Date.now(),reading=normalize(text);
+  let next;
+  if(error)next={...old,lastChecked:at,status:error};
+  else if(old.liveNeedsBaseline&&reading)
+    next={...old,text:reading,lastChecked:at,status:'Live baseline refreshed',liveNeedsBaseline:false};
+  else next=applyReading(old,text,at,'live');
   items[i]=next;await save(items);
-  if(!error && next.history?.[0]!==old.history?.[0] && next.text!==old.text){
-    // Notifications intentionally do not display selected webpage text.
-    await chrome.notifications.create('cr-'+id,{type:'basic',iconUrl:'icons/icon128.png',title:'ChangeRadar',message:'A watched section changed. Open ChangeRadar to compare.'}).catch(()=>{});
-  }
+  if(!error&&!old.liveNeedsBaseline&&next.text!==old.text)await notifyChange(id);
   return next;
 }
+async function updatePublic(id,generation,text,error){
+  const items=await get(),i=items.findIndex(w=>w.id===id);
+  if(i<0)return;
+  const old=items[i],at=Date.now(),reading=normalize(text);
+  // Ignore an in-flight result from a previous permission or enable cycle.
+  if(!old.auto || old.publicGeneration!==generation)return old;
+  let next,changed=false;
+  if(error)next={...old,publicLastChecked:at,publicStatus:error};
+  else if(!reading)next={...old,publicLastChecked:at,publicStatus:'Section missing or empty; public baseline preserved.'};
+  else if(!old.publicVerified){
+    if(reading!==old.publicSeed){
+      next={...old,auto:false,publicVerified:false,publicLastChecked:at,
+        publicStatus:'Public HTML differs from the captured section. Scheduled checks paused.',
+        publicGeneration:old.publicGeneration+1};
+    }else next={...old,publicVerified:true,publicText:reading,
+      publicLastChecked:at,publicStatus:'Public baseline verified'};
+  }else{
+    // Compare only with the last public reading, never with the live DOM.
+    const readingResult=applyReading({...old,text:old.publicText},reading,at,'public');
+    changed=readingResult.text!==old.publicText;
+    next={...old,publicText:readingResult.text,publicLastChecked:at,publicStatus:readingResult.status,
+      history:readingResult.history,unread:readingResult.unread};
+  }
+  items[i]=next;await save(items);
+  if(!next.auto){await syncAlarm(items);await revokeUnused(items,next.url);}
+  if(changed)await notifyChange(id);
+  return next;
+}
+// An alarm and Check now can coincide. Coalesce checks in the same enable cycle.
+const inFlight=new Map();
 async function check(id){
-  const startedAt=Date.now();
   const item=(await get()).find(w=>w.id===id);
-  if(!item || !item.auto)return;
-  let text,error;
-  try{text=await readPublic(item);}catch(e){error=e.message||'Check failed';}
-  return serialize(()=>updateReading(id,text,error,true,startedAt));
+  if(!item || !item.auto)return item;
+  const key=id+':'+item.publicGeneration;
+  if(inFlight.has(key))return inFlight.get(key);
+  const pending=(async()=>{
+    let text,error;
+    try{text=await readPublic(item);}catch(e){error=e.message||'Check failed';}
+    return serialize(()=>updatePublic(id,item.publicGeneration,text,error));
+  })();
+  inFlight.set(key,pending);
+  try{return await pending;}finally{inFlight.delete(key);}
 }
 chrome.alarms.onAlarm.addListener(async alarm=>{
   if(alarm.name!==ALARM)return;
@@ -62,7 +107,7 @@ chrome.alarms.onAlarm.addListener(async alarm=>{
 });
 chrome.permissions.onRemoved.addListener(()=>serialize(async()=>{
   const items=await get();
-  for(const item of items)if(item.auto&&!await chrome.permissions.contains({origins:[permissionFor(item.url)]})){item.auto=false;item.status='Site access removed';}
+  for(const item of items)if(item.auto&&!await chrome.permissions.contains({origins:[permissionFor(item.url)]})){item.auto=false;item.publicVerified=false;item.publicGeneration++;item.publicStatus='Site access removed';}
   await save(items);await syncAlarm(items);
 }));
 chrome.runtime.onMessage.addListener((m,s,send)=>{
@@ -76,11 +121,11 @@ chrome.runtime.onMessage.addListener((m,s,send)=>{
       const items=await get();
       if(items.length>=MAX_WATCHES)throw Error('40-watch limit reached');
       if(items.some(w=>w.url===url&&w.selector===m.selector))throw Error('This section is already watched');
-      items.unshift({id:crypto.randomUUID(),url,title:normalize(m.title).slice(0,120)||new URL(url).hostname,selector:m.selector,text,created:Date.now(),lastChecked:Date.now(),status:'Baseline saved',auto:false,unread:false,history:[]});await save(items);return {ok:true};
+      items.unshift({id:crypto.randomUUID(),url,title:normalize(m.title).slice(0,120)||new URL(url).hostname,selector:m.selector,text,created:Date.now(),lastChecked:Date.now(),status:'Baseline saved',schemaVersion:2,liveNeedsBaseline:false,auto:false,publicVerified:false,publicText:null,publicSeed:text,publicGeneration:0,publicLastChecked:null,publicStatus:'Scheduled checks off',unread:false,history:[]});await save(items);return {ok:true};
     }
     if(m.type==='LIST')return {ok:true,watches:await get()};
     if(m.type==='CHECK_PUBLIC'){return {ok:true,watch:await check(m.id)};}
-    if(m.type==='READ_LIVE'){return {ok:true,watch:await updateReading(m.id,m.text,m.error)};}
+    if(m.type==='READ_LIVE'){return {ok:true,watch:await updateLive(m.id,m.text,m.error)};}
     const items=await get(),i=items.findIndex(w=>w.id===m.id);
     if(i<0)throw Error('Watch not found');
     const origin=permissionFor(items[i].url);
@@ -88,7 +133,13 @@ chrome.runtime.onMessage.addListener((m,s,send)=>{
     else if(m.type==='SEEN')items[i].unread=false;
     else if(m.type==='AUTO'){
       if(m.enabled&&!await chrome.permissions.contains({origins:[permissionFor(items[i].url)]}))throw Error('Grant site access first');
-      items[i].auto=!!m.enabled;items[i].publicVerified=false;items[i].status=m.enabled?'Scheduled checks enabled; verify public baseline':'Scheduled checks off';
+      const watch=items[i];
+      // Repeated requests must not silently discard a working baseline.
+      if(watch.auto!==!!m.enabled){
+        watch.auto=!!m.enabled;watch.publicVerified=false;watch.publicGeneration++;
+        watch.publicStatus=m.enabled?'Scheduled checks enabled; verify public baseline':'Scheduled checks off';
+        if(m.enabled){watch.publicSeed=watch.text;watch.publicText=null;watch.publicLastChecked=null;}
+      }
     }else throw Error('Unknown action');
     await save(items);await syncAlarm(items);
     if((m.type==='DELETE'||(m.type==='AUTO'&&!m.enabled))&&!items.some(w=>w.auto&&permissionFor(w.url)===origin))await chrome.permissions.remove({origins:[origin]}).catch(()=>{});

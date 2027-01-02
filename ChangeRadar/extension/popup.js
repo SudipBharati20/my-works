@@ -12,7 +12,12 @@ function render(){
   if(!watches.length){wrap.append(el('div','Nothing watched yet. Select a heading, price, listing or availability message.','empty'));return;}
   for(const w of watches){
     const card=el('article',undefined,'card'+(w.unread?' unread':''));
-    card.append(el('h3',w.title),el('div',new URL(w.url).hostname+' · '+new Date(w.lastChecked).toLocaleString(),'meta'),el('div',w.status,'badge'),el('div',w.text,'text'));
+    card.append(el('h3',w.title),el('div',new URL(w.url).hostname+' · '+new Date(w.lastChecked).toLocaleString(),'meta'),el('div','Live tab · '+w.status,'badge'),el('div',w.text,'text'));
+    if(w.auto||w.publicLastChecked||w.publicStatus!=='Scheduled checks off'){
+      const checked=w.publicLastChecked?' · '+new Date(w.publicLastChecked).toLocaleString():'';
+      card.append(el('div','Public HTML · '+w.publicStatus+checked,'meta'));
+      if(w.publicText!=null)card.append(el('div',w.publicText,'text'));
+    }
     const actions=el('div',undefined,'actions');
     actions.append(button('Open page',()=>chrome.tabs.create({url:w.url})));
     actions.append(button('Check current tab',async()=>{
@@ -30,11 +35,11 @@ function render(){
       }
       await request({type:'AUTO',id:w.id,enabled:!w.auto});await reload();message(w.auto?'Scheduled checks paused.':'Enabled. Click Check now to verify the public baseline.');
     }));
-    if(w.auto)actions.append(button('Check now',async()=>{message('Checking public page…');const r=await request({type:'CHECK_PUBLIC',id:w.id});await reload();message(r.watch?.status||'Check finished');}));
+    if(w.auto)actions.append(button('Check now',async()=>{message('Checking public page…');const r=await request({type:'CHECK_PUBLIC',id:w.id});await reload();message(r.watch?.publicStatus||'Check finished');}));
     if(w.unread)actions.append(button('Mark seen',async()=>{await request({type:'SEEN',id:w.id});await reload();}));
     actions.append(button('Remove',async()=>{if(!confirm('Remove this watch and its local history?'))return;await request({type:'DELETE',id:w.id});await reload();},'danger'));
     card.append(actions);
-    if(w.history?.length){const details=el('details',undefined,'history');details.append(el('summary','Change history ('+w.history.length+')'));for(const event of w.history){const d=compare(event.before,event.after),block=el('div',undefined,'diff');block.append(el('div',new Date(event.at).toLocaleString(),'meta'),document.createTextNode(d.prefix),el('del',d.removed),el('ins',d.added),document.createTextNode(d.suffix));details.append(block);}card.append(details);}
+    if(w.history?.length){const details=el('details',undefined,'history');details.append(el('summary','Change history ('+w.history.length+')'));for(const event of w.history){const d=compare(event.before,event.after),block=el('div',undefined,'diff');block.append(el('div',(event.source==='public'?'Public HTML':event.source==='live'?'Live tab':'Earlier version')+' · '+new Date(event.at).toLocaleString(),'meta'),document.createTextNode(d.prefix),el('del',d.removed),el('ins',d.added),document.createTextNode(d.suffix));details.append(block);}card.append(details);}
     wrap.append(card);
   }
 }
