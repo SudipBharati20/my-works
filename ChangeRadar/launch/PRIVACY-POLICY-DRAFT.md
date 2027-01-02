@@ -1,7 +1,7 @@
 # ChangeRadar privacy policy — proposed beta
 **Draft for publisher review before public launch.** Update the effective date, publisher contact and hosted policy URL before submission.
 
-ChangeRadar's single purpose is comparing selected text sections on webpages over time. It stores the saved page URL, title, CSS selector, selected text, check status, timestamps and up to ten changes in Chrome's local extension storage. The information remains on the device; ChangeRadar operates no server, analytics, advertising or account system and does not sell or send watch contents to a third party.
+ChangeRadar's single purpose is comparing selected text sections on webpages over time. It stores the saved page URL, title, CSS selector, separate live and public HTML snapshots, check status, timestamps, and up to ten source-labelled changes in Chrome's local extension storage. The information remains on the device; ChangeRadar operates no server, analytics, advertising or account system and does not sell or send watch contents to a third party.
 
 When a user selects a section or manually checks the current tab, ChangeRadar uses temporary active-tab access to read that section. Optional site access allows the extension to request the explicitly saved public URL without cookies, generally every fifteen minutes while Chrome is running, to compare HTML text. Those requests reach the watched site's server, which may observe ordinary network information (such as IP address), just as when the user visits a page. No login credentials are requested and password fields or form inputs are excluded. Users should not watch sensitive or private content, and should not enable scheduled checks on private URLs or those containing tokens.
 
