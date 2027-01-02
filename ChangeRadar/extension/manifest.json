@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "ChangeRadar",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Watch selected text on web pages. See what changed, with local snapshots and optional scheduled checks.",
   "minimum_chrome_version": "116",
   "permissions": [
